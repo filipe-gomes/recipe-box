@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recipe Box</title>
+<meta name="claude:search" content="A personal recipe box, like a digital cookbook. Browse and search saved recipes, open one to read ingredients and steps, and tap items to cross them off while cooking.">
+<style>
+:root{--bg:#faf6ef;--card:#fff;--ink:#2b221b;--mute:#7a6c60;--line:#e8ded0;--accent:#a4501f;--note:#fbeedc}
+@media (prefers-color-scheme:dark){:root{--bg:#171412;--card:#221e1a;--ink:#f1e9df;--mute:#a89a8c;--line:#38312a;--accent:#e39358;--note:#33281b}}
+:root[data-theme="light"]{--bg:#faf6ef;--card:#fff;--ink:#2b221b;--mute:#7a6c60;--line:#e8ded0;--accent:#a4501f;--note:#fbeedc}
+:root[data-theme="dark"]{--bg:#171412;--card:#221e1a;--ink:#f1e9df;--mute:#a89a8c;--line:#38312a;--accent:#e39358;--note:#33281b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 18px 64px}
+h1,h2{font-family:Georgia,serif;line-height:1.2}
+h1{font-size:28px;margin:0 0 14px}
+h2{font-size:20px;margin:28px 0 8px}
+.mute{color:var(--mute);font-size:14px}
+input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:12px;color:inherit;text-decoration:none}
+.card b{font:600 19px/1.3 Georgia,serif;display:block}
+a.back{color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:14px}
+ul,ol{margin:0;padding:0;list-style:none;counter-reset:s}
+li{padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+ol li{counter-increment:s;position:relative;padding-left:36px}
+ol li::before{content:counter(s);position:absolute;left:0;color:var(--accent);font:600 18px Georgia,serif}
+li.done{opacity:.4;text-decoration:line-through}
+.note{background:var(--note);border-radius:12px;padding:12px 14px;margin-top:10px;font-size:15px}
+.tools{display:flex;gap:8px;margin-top:10px}
+select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.tools select{flex:1;min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.chip{font-size:13px;border-radius:99px;padding:5px 11px;border:1px solid var(--line);background:var(--card)}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:top}
+th{padding:0}th button{border:0;background:none;width:100%;text-align:left;font-weight:600;padding:11px 12px}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--card);white-space:normal;min-width:160px;max-width:230px}
+td a{color:var(--accent);font-weight:600;text-decoration:none}
+tbody tr{cursor:pointer}
+.tags{color:var(--mute);font-size:12px;margin-top:3px}
+</style>
+</head>
+<body>
+<main id="app"><h1>Recipe Box</h1><p class="mute">Loading recipes…</p></main>
+<script>
+const app=document.getElementById('app');
+let recipes=null,query='',sortKey='added',dir=-1;
+const picked=new Set();
+const LEVEL={Easy:1,Medium:2,Hard:3};
+const COLS=[['title','Recipe'],['minutes','Time'],['difficulty','Level'],['protein','Protein'],['calories','Calories'],['added','Added']];
+const tagsOf=r=>[...new Set([...(r.tags||[]),(r.difficulty||'').toLowerCase()].filter(Boolean))];
+const time=m=>!m?'–':m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'');
+const show={title:r=>r.title,minutes:r=>time(r.minutes),difficulty:r=>r.difficulty||'–',protein:r=>r.protein!=null?r.protein+' g':'–',calories:r=>r.calories??'–',added:r=>r.added?new Date(r.added).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'–'};
+const val=r=>sortKey==='difficulty'?LEVEL[r.difficulty]:sortKey==='added'?Date.parse(r.added):r[sortKey];
+function compare(a,b){
+  const x=val(a),y=val(b);
+  if(x==null||y==null)return (x==null)-(y==null);
+  return dir*(typeof x==='string'?x.localeCompare(y):x-y);
+}
+const done=new Set();
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function list(tag,items,key){
+  const l=el(tag);
+  (items||[]).forEach((t,i)=>{const k=key+i,li=el('li',t,done.has(k)?'done':'');li.onclick=()=>{li.classList.toggle('done')?done.add(k):done.delete(k)};l.append(li)});
+  return l;
+}
+function render(){
+  if(!recipes)return;
+  const id=location.hash.slice(1),r=recipes.find(x=>x.id===id);
+  app.replaceChildren();
+  if(r){
+    const back=el('a','← All recipes','back');back.href='#all';
+    app.append(back,el('h1',r.title),el('p',[r.source,r.meta].filter(Boolean).join(' · '),'mute'));
+    const chips=el('div',null,'chips');
+    tagsOf(r).forEach(t=>{const c=el('button',t,'chip');c.onclick=()=>{picked.clear();picked.add(t);query='';location.hash='all'};chips.append(c)});
+    app.append(chips);
+    if(r.nutrition)app.append(el('p',r.nutrition,'mute'));
+    (r.notes||[]).forEach(n=>app.append(el('div',n,'note')));
+    app.append(el('h2','Ingredients'),list('ul',r.ingredients,r.id+'i'),el('h2','Method'),list('ol',r.steps,r.id+'s'),el('p','Tap a line to cross it off.','mute'));
+    return;
+  }
+  const search=el('input');search.type='search';search.placeholder='Search by name, ingredient or tag';search.value=query;search.setAttribute('aria-label','Search recipes');
+  const sort=el('select');sort.setAttribute('aria-label','Sort by');
+  COLS.forEach(([k,n])=>sort.add(new Option('Sort: '+n,k)));
+  const flip=el('button'),chips=el('div',null,'chips'),count=el('p',null,'mute'),results=el('div',null,'wrap');
+  const sortBy=k=>{if(k===sortKey)dir=-dir;else{sortKey=k;dir=k==='added'||k==='protein'?-1:1}fill()};
+  sort.onchange=()=>sortBy(sort.value);
+  flip.onclick=()=>{dir=-dir;fill()};
+  const fill=()=>{
+    sort.value=sortKey;flip.textContent=dir>0?'↑ Ascending':'↓ Descending';
+    const all=[...new Set(recipes.flatMap(tagsOf))].sort();
+    picked.forEach(t=>{if(!all.includes(t))picked.delete(t)});
+    chips.replaceChildren(...all.map(t=>{const c=el('button',t,'chip');c.setAttribute('aria-pressed',picked.has(t));c.onclick=()=>{picked.has(t)?picked.delete(t):picked.add(t);fill()};return c}));
+    if(picked.size){const c=el('button','Clear ×','chip');c.onclick=()=>{picked.clear();fill()};chips.append(c)}
+    const q=query.toLowerCase();
+    const found=recipes.filter(r=>{const t=tagsOf(r);return [...picked].every(p=>t.includes(p))&&[r.title,r.source,...t,...(r.ingredients||[])].join(' ').toLowerCase().includes(q)}).sort(compare);
+    count.textContent=found.length+' of '+recipes.length+' recipes';
+    const table=el('table'),head=el('tr'),body=el('tbody');
+    COLS.forEach(([k,n])=>{const th=el('th'),btn=el('button',n+(k===sortKey?(dir>0?' ↑':' ↓'):''));btn.onclick=()=>sortBy(k);if(k===sortKey)th.setAttribute('aria-sort',dir>0?'ascending':'descending');th.append(btn);head.append(th)});
+    found.forEach(r=>{
+      const tr=el('tr');tr.onclick=()=>{location.hash=r.id};
+      COLS.forEach(([k])=>{const td=el('td');
+        if(k==='title'){const link=el('a',r.title);link.href='#'+r.id;td.append(link,el('div',(r.tags||[]).join(' · '),'tags'))}else td.textContent=show[k](r);
+        tr.append(td)});
+      body.append(tr);
+    });
+    const thead=el('thead');thead.append(head);table.append(thead,body);
+    const left=results.scrollLeft;
+    results.replaceChildren(found.length?table:el('p',recipes.length?'No recipes match.':'No recipes yet.','mute'));
+    results.scrollLeft=left;
+  };
+  search.oninput=()=>{query=search.value;fill()};
+  const tools=el('div',null,'tools');tools.append(sort,flip);
+  app.append(el('h1','Recipe Box'),search,tools,chips,count,results);fill();
+}
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+fetch('recipes.json',{cache:'no-cache'})
+  .then(r=>{if(!r.ok)throw 0;return r.json()})
+  .then(d=>{recipes=d;render()})
+  .catch(()=>app.replaceChildren(el('h1','Recipe Box'),el('p','Recipes could not be loaded.','mute')));
+</script>
+</body>
+</html>
